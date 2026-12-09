@@ -1,5 +1,6 @@
 package de.schmelzle.outfitorganizer.ui.components
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +28,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -36,17 +38,37 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.size.Precision
 import de.schmelzle.outfitorganizer.model.Outfit
 import de.schmelzle.outfitorganizer.model.Tag
 import java.io.File
 
 private const val SWIPE_THRESHOLD = 80f
 
+/**
+ * Gemeinsamer Request fuer Anzeige und Vorladen: gleiche Groesse (Bildschirm) und
+ * fester Cache-Key, damit ein vorgeladenes Nachbarbild beim Swipen aus dem Memory-Cache kommt.
+ */
+private fun detailRequest(context: Context, path: String): ImageRequest {
+    val metrics = context.resources.displayMetrics
+    return ImageRequest.Builder(context)
+        .data(File(path))
+        .memoryCacheKey("detail:$path")
+        .size(metrics.widthPixels, metrics.heightPixels)
+        .precision(Precision.INEXACT)
+        .build()
+}
+
 @Composable
 fun ImageDetailOverlay(
     outfit: Outfit?,
+    previousImagePath: String?,
+    nextImagePath: String?,
     onDismiss: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -61,6 +83,15 @@ fun ImageDetailOverlay(
         if (outfit == null) return@AnimatedVisibility
 
         var dragAccum by remember(outfit.id) { mutableFloatStateOf(0f) }
+        val context = LocalContext.current
+
+        // Nachbarbilder vorladen, damit nach dem Swipe kein leerer Frame erscheint
+        LaunchedEffect(previousImagePath, nextImagePath) {
+            listOfNotNull(previousImagePath, nextImagePath).forEach { path ->
+                context.imageLoader.enqueue(detailRequest(context, path))
+            }
+        }
+        val request = remember(outfit.imagePath) { detailRequest(context, outfit.imagePath) }
 
         Box(
             modifier = Modifier
@@ -109,7 +140,7 @@ fun ImageDetailOverlay(
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
-                        model = File(outfit.imagePath),
+                        model = request,
                         contentDescription = "Outfit Bild groß",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
