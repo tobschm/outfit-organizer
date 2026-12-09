@@ -22,7 +22,8 @@ fun OutfitScreen(
     modifier: Modifier = Modifier,
     viewModel: OutfitViewModel = viewModel()
 ) {
-    val outfits by viewModel.filteredOutfits.collectAsStateWithLifecycle()
+    val gallery by viewModel.gallery.collectAsStateWithLifecycle()
+    val outfits = gallery.outfits
     val activeFilters by viewModel.activeFilters.collectAsStateWithLifecycle()
     val selectedIndex by viewModel.selectedIndex.collectAsStateWithLifecycle()
 
@@ -35,6 +36,7 @@ fun OutfitScreen(
             TopBar(count = outfits.size, onAddClick = { showImportDialog = true })
             OutfitGallery(
                 outfits = outfits,
+                filters = gallery.filters,
                 onOutfitClick = { index -> viewModel.selectOutfit(index) },
                 modifier = Modifier.weight(1f)
             )

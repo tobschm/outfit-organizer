@@ -39,12 +39,12 @@ MainActivity
 ```
 
 **Data flow:**
-1. `OutfitViewModel` collects `Repository.allOutfits: Flow<List<Outfit>>` and applies tag filtering in-memory (AND logic — all active tags must match).
+1. `OutfitViewModel` collects `Repository.allOutfits: Flow<List<Outfit>>` and applies tag filtering in-memory (AND logic — all active tags must match). It exposes `gallery: StateFlow<GalleryContent>` (list plus the filters that produced it), which `OutfitGallery` uses to scroll to the top on a filter change.
 2. `OutfitScreen` renders filtered outfits through `OutfitGallery` (2-column grid of `OutfitCard`s). `showImportDialog` is local `remember` state in `OutfitScreen`, not in the ViewModel.
 3. Tapping a card opens `ImageDetailOverlay` (full-screen viewer with swipe navigation across the filtered list). `showNext()`/`showPrevious()` close the overlay when navigating past the first/last item.
 4. The FAB / top-bar add button opens `ImportDialog`, which immediately auto-launches the system photo picker; cancelling the picker dismisses the dialog without showing tag UI.
 5. Delete removes the DB row, the copied image and its thumbnail via `ImageStorage.delete()`.
-6. Images: originals are in `filesDir/outfits/<uuid>.jpg` (path in the DB). Grid thumbnails (600 px, EXIF orientation applied) are in `outfits/thumbs/<uuid>.jpg`, derived from the original path via `ImageStorage.thumbPathFor()` and not stored in the DB. They are created on import; `OutfitViewModel.init` backfills missing ones. `OutfitCard` falls back to the original if the thumbnail is missing.
+6. Images: originals are in `filesDir/outfits/<uuid>.jpg` (path in the DB). Grid thumbnails (JPEG covering at least 720×960 where the original allows, long edge capped at 2000 px, EXIF orientation applied, transparency flattened to white) are in `outfits/thumbs_v2/<uuid>.jpg`, derived from the original path via `ImageStorage.thumbPathFor()` and not stored in the DB. They are created on import; `OutfitViewModel.init` backfills missing ones. `OutfitCard` falls back to the original if the thumbnail is missing. If thumbnail generation changes, bump `THUMB_DIR` and delete the old directory so the backfill rewrites everything.
 
 ### Key files
 

@@ -3,34 +3,51 @@ package de.schmelzle.outfitorganizer.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlin.math.max
 
 /**
  * Ablage der Outfit-Fotos im internen Speicher:
  * - Original: filesDir/outfits/<uuid>.jpg (Pfad steht in der DB)
- * - Thumbnail: filesDir/outfits/thumbs/<uuid>.jpg (aus dem Originalpfad abgeleitet, nicht in der DB)
+ * - Thumbnail: filesDir/outfits/thumbs_v2/<uuid>.jpg (aus dem Originalpfad abgeleitet, nicht in der DB)
  */
 object ImageStorage {
 
     private const val TAG = "ImageStorage"
-    private const val THUMB_DIR = "thumbs"
-    private const val THUMB_MAX_EDGE = 600
+    // Bei geaenderter Erzeugung den Namen hochzaehlen, damit der Backfill alles neu schreibt
+    private const val THUMB_DIR = "thumbs_v2"
+    private const val OLD_THUMB_DIR = "thumbs"
+    // Das Thumbnail soll eine 3:4-Karte ohne Hochskalieren fuellen
+    private const val THUMB_MIN_WIDTH = 720
+    private const val THUMB_MIN_HEIGHT = 960
+    // Obergrenze fuer die lange Kante, damit Panoramen nicht riesig werden
+    private const val THUMB_MAX_EDGE = 2000
     private const val THUMB_QUALITY = 85
 
     suspend fun copyToAppStorage(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         val destFile = File(outfitsDir(context), "${UUID.randomUUID()}.jpg")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            destFile.outputStream().use { output ->
-                input.copyTo(output)
+        try {
+            val source = context.contentResolver.openInputStream(uri)
+                ?: throw IOException("Foto kann nicht geoeffnet werden")
+            source.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
             }
+        } catch (e: Exception) {
+            destFile.delete() // keine Teildatei zuruecklassen
+            throw e
         }
         createThumbnail(destFile)
         destFile.absolutePath
@@ -49,6 +66,7 @@ object ImageStorage {
 
     /** Erzeugt fehlende Thumbnails fuer bereits vorhandene Fotos (Bestand vor Version 1.2). */
     suspend fun ensureThumbnails(context: Context) = withContext(Dispatchers.IO) {
+        File(outfitsDir(context), OLD_THUMB_DIR).deleteRecursively()
         outfitsDir(context).listFiles { f -> f.isFile && f.extension == "jpg" }?.forEach { original ->
             if (!File(thumbPathFor(original.path)).exists()) createThumbnail(original)
         }
@@ -63,36 +81,61 @@ object ImageStorage {
             BitmapFactory.decodeFile(original.path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return
 
-            // Groesste Zweierpotenz waehlen, bei der die lange Kante noch >= THUMB_MAX_EDGE bleibt
+            // Masse so betrachten, wie das Bild nach der EXIF-Drehung angezeigt wird
+            val matrix = exifMatrix(original)
+            val oriented = RectF(0f, 0f, bounds.outWidth.toFloat(), bounds.outHeight.toFloat())
+            matrix.mapRect(oriented)
+            val scale = minOf(
+                max(THUMB_MIN_WIDTH / oriented.width(), THUMB_MIN_HEIGHT / oriented.height()),
+                THUMB_MAX_EDGE / max(oriented.width(), oriented.height()),
+                1f
+            )
+
+            // Groesste Zweierpotenz, bei der das dekodierte Bild noch nicht kleiner als das Ziel ist
             var sampleSize = 1
-            while (max(bounds.outWidth, bounds.outHeight) / (sampleSize * 2) >= THUMB_MAX_EDGE) {
-                sampleSize *= 2
-            }
+            while (sampleSize * 2 * scale <= 1f) sampleSize *= 2
             val decoded = BitmapFactory.decodeFile(
                 original.path,
                 BitmapFactory.Options().apply { inSampleSize = sampleSize }
             ) ?: return
 
-            val scale = THUMB_MAX_EDGE.toFloat() / max(decoded.width, decoded.height)
-            val matrix = exifMatrix(original).apply { if (scale < 1f) postScale(scale, scale) }
-            val thumb = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            val remaining = scale * sampleSize
+            if (remaining < 1f) matrix.postScale(remaining, remaining)
+            val scaled = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            val thumb = onWhite(scaled)
 
             val thumbFile = File(thumbPathFor(original.path))
             thumbFile.parentFile?.mkdirs()
-            // Erst in eine temporaere Datei schreiben und dann umbenennen,
-            // damit Coil nie ein halb geschriebenes Thumbnail liest.
+            // Erst in eine temporaere Datei schreiben und nur bei Erfolg umbenennen,
+            // damit nie ein halb geschriebenes Thumbnail liegen bleibt.
             val tmp = File(thumbFile.parentFile, "${thumbFile.name}.tmp")
-            tmp.outputStream().use { thumb.compress(Bitmap.CompressFormat.JPEG, THUMB_QUALITY, it) }
-            if (!tmp.renameTo(thumbFile)) tmp.delete()
+            try {
+                val written = tmp.outputStream().use {
+                    thumb.compress(Bitmap.CompressFormat.JPEG, THUMB_QUALITY, it)
+                }
+                if (written) tmp.renameTo(thumbFile)
+            } finally {
+                tmp.delete() // nach erfolgreichem Umbenennen wirkungslos
+            }
 
-            if (thumb !== decoded) thumb.recycle()
-            decoded.recycle()
+            setOf(decoded, scaled, thumb).forEach { it.recycle() }
         } catch (e: Exception) {
             // Ohne Thumbnail laedt die Karte das Original: kein Grund, den Import scheitern zu lassen
             Log.w(TAG, "Thumbnail fuer ${original.name} fehlgeschlagen", e)
         } catch (e: OutOfMemoryError) {
             Log.w(TAG, "Thumbnail fuer ${original.name}: zu wenig Speicher", e)
         }
+    }
+
+    /** JPEG kennt keine Transparenz: ohne weissen Untergrund wuerde sie schwarz. */
+    private fun onWhite(source: Bitmap): Bitmap {
+        if (!source.hasAlpha()) return source
+        val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        Canvas(result).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(source, 0f, 0f, null)
+        }
+        return result
     }
 
     /** Uebernimmt die EXIF-Ausrichtung, da Hochformat-Fotos sonst gedreht im Thumbnail landen. */
