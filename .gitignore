@@ -1,0 +1,13 @@
+# Build output
+build/
+
+# Gradle and Kotlin caches
+.gradle/
+.kotlin/
+
+# Machine-specific files
+local.properties
+.claude/settings.local.json
+.idea/caches/
+.idea/deploymentTargetSelector.xml
+.idea/deviceManager.xml
