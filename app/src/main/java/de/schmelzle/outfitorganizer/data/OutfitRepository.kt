@@ -29,9 +29,12 @@ class OutfitRepository(private val dao: OutfitDao) {
 
     private fun OutfitEntity.toDomain(): Outfit {
         val tagSet = if (tags.isBlank()) emptySet()
-        else tags.split(",").mapNotNullTo(mutableSetOf()) {
-            runCatching { Tag.valueOf(it) }.getOrNull()
-        }
+        else tags.split(",").mapNotNullTo(mutableSetOf()) { tagsByName[it] }
         return Outfit(id = id, imagePath = imagePath, tags = tagSet)
+    }
+
+    private companion object {
+        // Lookup statt Tag.valueOf + runCatching: unbekannte Namen werfen keine Exception
+        val tagsByName: Map<String, Tag> = Tag.entries.associateBy { it.name }
     }
 }

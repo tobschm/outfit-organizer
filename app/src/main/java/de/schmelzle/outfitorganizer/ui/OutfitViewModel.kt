@@ -9,10 +9,12 @@ import de.schmelzle.outfitorganizer.data.OutfitRepository
 import de.schmelzle.outfitorganizer.model.Outfit
 import de.schmelzle.outfitorganizer.model.Tag
 import de.schmelzle.outfitorganizer.util.ImageStorage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -30,7 +32,15 @@ class OutfitViewModel(application: Application) : AndroidViewModel(application) 
     ) { outfits, filters ->
         if (filters.isEmpty()) outfits
         else outfits.filter { outfit -> filters.all { it in outfit.tags } }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }
+        // Entity-Mapping (Repository) und Filtern laufen so nicht auf dem Main-Thread
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        // Thumbnails fuer Fotos nachziehen, die vor Version 1.2 importiert wurden
+        viewModelScope.launch { ImageStorage.ensureThumbnails(application) }
+    }
 
     // Index into filteredOutfits; null = overlay not visible
     private val _selectedIndex = MutableStateFlow<Int?>(null)
@@ -68,13 +78,15 @@ class OutfitViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteSelectedOutfit() {
         val index = _selectedIndex.value ?: return
         val outfit = filteredOutfits.value.getOrNull(index) ?: return
+        // Groesse vor dem Loeschen festhalten: Nach den suspendierenden Aufrufen kann die
+        // Liste bereits per Flow aktualisiert sein, und "size - 1" waere dann doppelt abgezogen.
+        val newSize = filteredOutfits.value.size - 1
         viewModelScope.launch {
             repository.deleteOutfit(outfit.id)
             ImageStorage.delete(outfit.imagePath)
             // After deletion, the list will update via Flow.
             // Adjust the selected index: stay at same index (now points to next item),
             // or close if the list becomes empty or we were at the last item.
-            val newSize = filteredOutfits.value.size - 1
             _selectedIndex.value = when {
                 newSize == 0 -> null
                 index >= newSize -> newSize - 1

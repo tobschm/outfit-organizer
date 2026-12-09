@@ -4,12 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.schmelzle.outfitorganizer.ui.components.ImageDetailOverlay
 import de.schmelzle.outfitorganizer.ui.components.ImportDialog
@@ -22,9 +22,9 @@ fun OutfitScreen(
     modifier: Modifier = Modifier,
     viewModel: OutfitViewModel = viewModel()
 ) {
-    val outfits by viewModel.filteredOutfits.collectAsState()
-    val activeFilters by viewModel.activeFilters.collectAsState()
-    val selectedIndex by viewModel.selectedIndex.collectAsState()
+    val outfits by viewModel.filteredOutfits.collectAsStateWithLifecycle()
+    val activeFilters by viewModel.activeFilters.collectAsStateWithLifecycle()
+    val selectedIndex by viewModel.selectedIndex.collectAsStateWithLifecycle()
 
     var showImportDialog by remember { mutableStateOf(false) }
 
@@ -46,6 +46,8 @@ fun OutfitScreen(
 
         ImageDetailOverlay(
             outfit = selectedOutfit,
+            previousImagePath = selectedIndex?.let { outfits.getOrNull(it - 1)?.imagePath },
+            nextImagePath = selectedIndex?.let { outfits.getOrNull(it + 1)?.imagePath },
             onDismiss = { viewModel.clearSelection() },
             onNext = { viewModel.showNext() },
             onPrevious = { viewModel.showPrevious() },

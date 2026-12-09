@@ -24,7 +24,11 @@ fun OutfitGallery(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize()
     ) {
-        itemsIndexed(outfits) { index, outfit ->
+        itemsIndexed(
+            items = outfits,
+            key = { _, outfit -> outfit.id },
+            contentType = { _, _ -> "outfit" }
+        ) { index, outfit ->
             OutfitCard(outfit = outfit, onClick = { onOutfitClick(index) })
         }
     }
