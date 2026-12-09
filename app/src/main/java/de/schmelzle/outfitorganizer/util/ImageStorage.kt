@@ -35,18 +35,24 @@ object ImageStorage {
     private const val THUMB_MAX_EDGE = 2000
     private const val THUMB_QUALITY = 85
 
+    // Schuetzt Schreiben und Loeschen von Thumbnails gegeneinander (Import, Backfill, Loeschen)
+    private val thumbLock = Any()
+
     suspend fun copyToAppStorage(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         val destFile = File(outfitsDir(context), "${UUID.randomUUID()}.jpg")
+        // Erst unter anderem Namen kopieren, damit der Backfill nie ein halbes Original sieht
+        val partFile = File(destFile.parentFile, "${destFile.name}.part")
         try {
             val source = context.contentResolver.openInputStream(uri)
                 ?: throw IOException("Foto kann nicht geoeffnet werden")
             source.use { input ->
-                destFile.outputStream().use { output ->
+                partFile.outputStream().use { output ->
                     input.copyTo(output)
                 }
             }
+            if (!partFile.renameTo(destFile)) throw IOException("Foto kann nicht gespeichert werden")
         } catch (e: Exception) {
-            destFile.delete() // keine Teildatei zuruecklassen
+            partFile.delete() // keine Teildatei zuruecklassen
             throw e
         }
         createThumbnail(destFile)
@@ -54,8 +60,10 @@ object ImageStorage {
     }
 
     suspend fun delete(path: String) = withContext(Dispatchers.IO) {
-        File(path).delete()
-        File(thumbPathFor(path)).delete()
+        synchronized(thumbLock) {
+            File(path).delete()
+            File(thumbPathFor(path)).delete()
+        }
     }
 
     /** Reine String-Operation, kein Dateizugriff: darf auf dem Main-Thread aufgerufen werden. */
@@ -109,13 +117,18 @@ object ImageStorage {
             // Erst in eine temporaere Datei schreiben und nur bei Erfolg umbenennen,
             // damit nie ein halb geschriebenes Thumbnail liegen bleibt.
             val tmp = File(thumbFile.parentFile, "${thumbFile.name}.tmp")
-            try {
-                val written = tmp.outputStream().use {
-                    thumb.compress(Bitmap.CompressFormat.JPEG, THUMB_QUALITY, it)
+            synchronized(thumbLock) {
+                // Wurde das Foto waehrend der Erzeugung geloescht, nichts mehr schreiben
+                if (original.exists()) {
+                    try {
+                        val written = tmp.outputStream().use {
+                            thumb.compress(Bitmap.CompressFormat.JPEG, THUMB_QUALITY, it)
+                        }
+                        if (written) tmp.renameTo(thumbFile)
+                    } finally {
+                        tmp.delete() // nach erfolgreichem Umbenennen wirkungslos
+                    }
                 }
-                if (written) tmp.renameTo(thumbFile)
-            } finally {
-                tmp.delete() // nach erfolgreichem Umbenennen wirkungslos
             }
 
             setOf(decoded, scaled, thumb).forEach { it.recycle() }
